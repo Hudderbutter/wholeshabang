@@ -1,0 +1,146 @@
+import subprocess
+import base64
+import sys
+import RPi.GPIO as GPIO
+import time
+from openai import OpenAI
+
+
+client = OpenAI(api_key="key here")
+
+MODEL = "gpt-5-nano-2025-08-07"      
+IMAGE_PATH = "captured_image.jpg"
+RESOLUTION = "640x480"  
+
+TRIG = 11       # GPIO pin for Trig of Ultrasonic Sensor
+ECHO = 12       # GPIO pin for Echo of Ultrasonic Sensor
+VIBRATION_MOTOR = 16  # GPIO pin for Vibration Motor
+BtnPin = 13
+
+def setup():
+	GPIO.setmode(GPIO.BOARD)
+	GPIO.setup(BtnPin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+	GPIO.add_event_detect(BtnPin, GPIO.BOTH, callback=detect, bouncetime=200)
+	GPIO.setmode(GPIO.BOARD)
+	GPIO.setup(TRIG, GPIO.OUT)
+	GPIO.setup(ECHO, GPIO.IN)
+	GPIO.setup(VIBRATION_MOTOR, GPIO.OUT)
+	GPIO.output(VIBRATION_MOTOR, GPIO.LOW)
+
+	
+def detect(chn):
+	if GPIO.input(BtnPin) == GPIO.LOW:
+		ans=main()
+		print (ans)
+		
+def loop1():
+	while True:
+		pass
+
+def destroy():
+	GPIO.cleanup()                     # Release resource           
+
+def capture_image(path: str):
+    # -S 2 skips a couple frames so exposure settles faster
+    subprocess.run(["fswebcam", "-r", RESOLUTION, "-S", "2", "--no-banner", path], check=True)
+
+def to_data_url(path: str) -> str:
+    with open(path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("utf-8")
+    return f"data:image/jpeg;base64,{b64}"
+
+def extract_text(resp):
+    text = getattr(resp, "output_text", None)
+    if text:
+        return text.strip()
+    try:
+        for item in getattr(resp, "output", []):
+            for part in getattr(item, "content", []):
+                if getattr(part, "type", None) in ("output_text", "text") and getattr(part, "text", None):
+                    return part.text.strip()
+    except Exception:
+        pass
+    try:
+        return resp.model_dump_json(indent=2)
+    except Exception:
+        return str(resp)
+
+def main():
+    try:
+        capture_image(IMAGE_PATH)
+        data_url = to_data_url(IMAGE_PATH)
+
+        prompt = (
+            "Reply with EXACTLY ONE short sentence (<= 15 words) "
+            "describing the main visible objects. Do not read text."
+        )
+
+        resp = client.responses.create(
+            model=MODEL,
+            reasoning={"effort": "low"},     # minimize hidden reasoning for speed
+            max_output_tokens=1024,           # big headroom -> no practical cap
+            input=[{
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": prompt},
+                    {"type": "input_image", "image_url": data_url}
+                ]
+            }],
+        )
+
+        print(extract_text(resp))
+        subprocess.run(["espeak", extract_text(resp)])
+        speak (extract_text(resp))
+    except Exception:
+        print("ERROR:", repr(e), file=sys.stderr)
+        raise
+
+def distance():
+    """ Measure the distance using the ultrasonic sensor """
+    GPIO.output(TRIG, 0)
+    time.sleep(0.000002)
+    GPIO.output(TRIG, 1)
+    time.sleep(0.00001)
+    GPIO.output(TRIG, 0)
+
+    while GPIO.input(ECHO) == 0:
+        pass
+    time1 = time.time()
+    
+    while GPIO.input(ECHO) == 1:
+        pass
+    time2 = time.time()
+
+    duration = time2 - time1
+    return (duration * 340 / 2) * 100  # Convert to centimeters
+
+def vibrate_for_seconds(seconds=0.5):
+    """ Activate the vibration motor for a specified number of seconds """
+    GPIO.output(VIBRATION_MOTOR, GPIO.HIGH)  # Turn on the vibration motor
+    time.sleep(seconds)  # Keep it on for the specified duration
+    GPIO.output(VIBRATION_MOTOR, GPIO.LOW)  # Turn off the vibration motor
+
+def loop2():
+    """ Main loop that checks the distance and controls the vibration motor """
+    while True:
+        dis = distance()
+        print(f"Object detected at: {dis} cm")
+
+        if dis < 50:  # If the distance is less than 20 cm
+            vibrate_for_seconds(0.5)  # Vibrate for 0.5 seconds
+        
+        time.sleep(0.3)
+
+def destroy():
+    """ Cleanup function to reset GPIO settings """
+    GPIO.cleanup()
+if __name__ == "__main__":
+	setup()
+	try:
+		loop2()
+		loop1()
+	except KeyboardInterrupt:
+		destroy()
+
+echo Running at boot
+sudo python /home/pi/FSE-100/whole_shabang.py
