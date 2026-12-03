@@ -126,10 +126,10 @@ def loop2():
         dis = distance()
         print(f"Object detected at: {dis} cm")
 
-        if dis < 50:  # If the distance is less than 20 cm
+        if dis < 50:  # If the distance is less than 50 cm
             vibrate_for_seconds(0.5)  # Vibrate for 0.5 seconds
         
-        time.sleep(0.3)
+        time.sleep(0.3) #This way it isn't just consantly vibrating and does it in intervals instead
 
 def destroy():
     """ Cleanup function to reset GPIO settings """
@@ -141,6 +141,6 @@ if __name__ == "__main__":
 		loop1()
 	except KeyboardInterrupt:
 		destroy()
-
+#Run on startup
 echo Running at boot
 sudo python /home/pi/FSE-100/whole_shabang.py
